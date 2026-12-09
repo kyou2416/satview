@@ -39,6 +39,7 @@ button,select,input{font:inherit;color:inherit}
 .kv{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 10px;margin-top:6px}
 .kv div span{display:block;font-size:10px;color:var(--dim)}
 .kv div b{font:600 16px var(--mono);white-space:nowrap}
+.kv div i{display:block;font:12px var(--mono);font-style:normal;color:var(--dim)}
 .vd{margin-top:6px;padding:5px 8px;border-radius:8px;font-weight:700;font-size:13px}
 .vd.ok{background:rgba(62,224,138,.14);color:var(--ok)}.vd.warn{background:rgba(255,197,61,.14);color:var(--warn)}.vd.ng{background:rgba(255,84,104,.14);color:var(--ng)}
 #toast{pointer-events:none;position:fixed;left:50%;top:38%;transform:translate(-50%,-50%);background:var(--panel);padding:10px 16px;border-radius:12px;display:none;max-width:86vw;text-align:center;z-index:40}
@@ -429,22 +430,24 @@ function compass(dec){
   const rel=wrap180(-hd),dir=Math.abs(rel)<1?'正面':(rel>0?'右':'左')+Math.abs(rel).toFixed(0)+'°';
   let extra='';if(S.mode==='star'&&sky.ok){const c=nearestCon();if(c)extra=' | '+c}
   const st=S.cDrag?' | 手動':ori.a==null?' | センサー待ち':ori.abs?'':' | 方位が相対値';
-  $('hudt').textContent=`${Math.abs(tOff)>30000?fmtT(simNow())+' | ':''}${zoom!==1?'×'+zoom.toFixed(1)+' | ':''}方位${hd.toFixed(1)}° 仰角${fe.toFixed(1)}° | 真北は${dir} | 偏角${dec>=0?'東':'西'}${Math.abs(dec).toFixed(1)}°${extra}${st}`}
+  $('hudt').textContent=`${Math.abs(tOff)>30000?fmtT(simNow())+' | ':''}${zoom!==1?'×'+zoom.toFixed(1)+' | ':''}方位${hd.toFixed(1)}°(${sg(wrap180(hd))}°) 仰角${fe.toFixed(1)}° | 真北は${dir} | 偏角${dec>=0?'東':'西'}${Math.abs(dec).toFixed(1)}°${extra}${st}`}
 function nearestCon(){const lst=lstRad();let best=null,bd=0.97;for(const L of sky.lines)for(const l of L.ls)for(const[ra,de]of l){const d=dot(eq2enu(ra,de,lst),view.F);if(d>bd){bd=d;best=L.id}}return best?conName(best):''}
 const env={top:0};{const d=document.createElement('div');d.style.cssText='position:fixed;top:env(safe-area-inset-top);visibility:hidden';document.body.appendChild(d);const m=()=>env.top=d.getBoundingClientRect().top;addEventListener('resize',m);setTimeout(m,50)}
 
 /* ================= info card ================= */
+const pol=a=>{a=((a%180)+180)%180;return a>90?a-180:a};
+const sg=a=>(a>0.05?'+':a<-0.05?'−':'')+Math.abs(a).toFixed(1);
 function showInfo(h,quiet){sel=h;const b=$('infoB');$('info').style.display='block';
   if(h.k==='sat'){const o=h.o?satPos.find(x=>x.s===h.o):tgt();
     if(!o){b.innerHTML=`<b class="t">${esc(h.o?h.o.name:'ターゲット')}</b><br><span class="small">現在は表示条件の外です</span>`;return}
     const isT=o.s.id===S.target,dec=decUsed();
     b.innerHTML=`<b class="t">${esc(o.s.name)}</b> <span class="small">NORAD ${esc(o.s.id)}・${lonTxt(o.sl)}${o.age>30?'・TLEが古い('+o.age.toFixed(0)+'日)':''}</span>
-    <div class="kv"><div><span>方位(真北)</span><b>${f1(o.az)}°</b></div><div><span>方位(磁北)</span><b>${f1(wrap360(o.az-dec))}°</b></div><div><span>仰角</span><b>${f1(o.el)}°</b></div>
-    <div><span>偏波角(後ろから)</span><b>${f1(Math.abs(o.skew))}°${Math.abs(o.skew)<0.05?'':o.skew>0?'↻':'↺'}</b></div><div><span>距離</span><b>${Math.round(o.rg).toLocaleString()}km</b></div><div><span>片道遅延</span><b>${(o.rg/299.792458).toFixed(1)}ms</b></div></div>
-    <div class="vd ${o.vd.c}">${o.vd.t}:${o.vd.d}</div>${isT?'':'<div class="btns"><button class="btn pri" id="setT">ターゲットにする</button></div>'}`;
+    <div class="kv"><div><span>方位(真北)</span><b>${f1(o.az)}°</b><i>${sg(wrap180(o.az))}°</i></div><div><span>方位(磁北)</span><b>${f1(wrap360(o.az-dec))}°</b><i>${sg(wrap180(o.az-dec))}°</i></div><div><span>仰角</span><b>${f1(o.el)}°</b></div>
+    <div><span>H偏波</span><b>${sg(pol(o.skew))}°</b></div><div><span>V偏波</span><b>${sg(pol(o.skew+90))}°</b></div><div><span>距離</span><b>${Math.round(o.rg).toLocaleString()}km</b></div><div><span>片道遅延</span><b>${(o.rg/299.792458).toFixed(1)}ms</b></div></div>
+    <div class="vd ${o.vd.c}">${o.vd.t}:${o.vd.d}</div><div class="small" style="margin-top:4px">方位の下段は北を0°とした±180°(東が+)。偏波は水平から測った角度(±90°)。皿の後ろから衛星を向いて見て、時計回りが+です。</div>${isT?'':'<div class="btns"><button class="btn pri" id="setT">ターゲットにする</button></div>'}`;
     $('info').dataset.id=o.s.id}
   else{const[az,el]=v2azel(h.v),o=h.o;
-    b.innerHTML=`<b class="t">${esc(o.n||(o.m!=null?'恒星':''))}</b>${o.m!=null?` <span class="small">${o.m.toFixed(1)}等${o.c?'・'+esc(conName(o.c)):''}</span>`:''}<div class="kv"><div><span>方位(真北)</span><b>${f1(az)}°</b></div><div><span>仰角</span><b>${f1(el)}°</b></div></div>`}}
+    b.innerHTML=`<b class="t">${esc(o.n||(o.m!=null?'恒星':''))}</b>${o.m!=null?` <span class="small">${o.m.toFixed(1)}等${o.c?'・'+esc(conName(o.c)):''}</span>`:''}<div class="kv"><div><span>方位(真北)</span><b>${f1(az)}°</b><i>${sg(wrap180(az))}°</i></div><div><span>仰角</span><b>${f1(el)}°</b></div></div>`}}
 $('info').addEventListener('click',e=>{if(e.target.id!=='setT')return;S.target=$('info').dataset.id;save();satTick(true);showInfo({k:'sat'});toast('ターゲットに設定しました')});
 $('infoX').onclick=()=>{sel=null;$('info').style.display='none'};
 
