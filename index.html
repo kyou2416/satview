@@ -26,8 +26,14 @@ button,select,input{font:inherit;color:inherit}
 #seg button{border:0;background:none;padding:6px 16px;min-height:36px;font-size:14px;cursor:pointer}
 #seg button.on{background:var(--acc);color:#001018;font-weight:700}
 #bar{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 12px);display:flex;gap:6px;justify-content:center;flex-wrap:nowrap;overflow-x:auto;padding:0 8px;scrollbar-width:none}
-#bar .btn{flex:none;padding:0 12px;font-size:14px}
-#info{position:fixed;left:10px;right:10px;bottom:var(--infoB,80px);background:var(--panel);border:1px solid var(--ln);border-radius:14px;padding:10px 12px;display:none;font-size:13px;max-width:560px;margin:0 auto}
+#bar .btn{flex:none;padding:0 10px;font-size:13px}
+#tp{position:fixed;left:10px;right:10px;bottom:var(--infoB,80px);background:var(--panel);border:1px solid var(--ln);border-radius:14px;padding:8px 12px;display:none;max-width:560px;margin:0 auto}
+#tp .tt{display:flex;justify-content:space-between;align-items:baseline;font:600 15px var(--mono)}
+#tp input[type=range]{width:100%;margin:6px 0;accent-color:var(--acc)}
+#tp .tb{display:flex;gap:6px;flex-wrap:wrap}
+#tp .tb button{flex:1;min-height:38px;border-radius:10px;border:1px solid var(--ln);background:#132033;cursor:pointer;font-size:13px}
+#tp .tb button.on{border-color:var(--acc);color:var(--acc)}
+#info{position:fixed;left:10px;right:10px;bottom:var(--infoB2,80px);background:var(--panel);border:1px solid var(--ln);border-radius:14px;padding:10px 12px;display:none;font-size:13px;max-width:560px;margin:0 auto}
 #info b.t{font-size:15px}
 #info .x{position:absolute;right:4px;top:2px;border:0;background:none;font-size:22px;width:40px;height:40px;cursor:pointer}
 .kv{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 10px;margin-top:6px}
@@ -77,12 +83,18 @@ body.m-sat .btn[data-m=sat],body.m-star .btn[data-m=star]{display:inline-block}
 <div id="top"><div id="hud"><div id="hudt">—</div></div>
 <div id="seg"><button id="mSat" class="on">衛星指向</button><button id="mStar">星座観察</button></div></div>
 <div id="info"><button class="x" id="infoX" aria-label="閉じる">×</button><div id="infoB"></div></div>
+<div id="tp">
+  <div class="tt"><span id="tpT">—</span><span class="small" id="tpD">現在</span></div>
+  <input type="range" id="tpS" min="-720" max="720" step="5" value="0" aria-label="時刻のずらし(分)">
+  <div class="tb"><button id="tpM1">−1日</button><button id="tpP1">+1日</button><button id="tpPlay">▶ 早送り</button><button id="tpNow">今に戻す</button></div>
+</div>
 <div id="toast"></div>
 <div id="bar">
   <button class="btn" id="bCam">カメラ ON</button>
   <button class="btn" id="bCal">方位合わせ</button>
   <button class="btn" data-m="sat" id="bList">衛星を選ぶ</button>
   <button class="btn" data-m="star" id="bDraw">星をつなぐ</button>
+  <button class="btn" id="bTime">時刻</button>
   <button class="btn" id="bSet">設定</button>
 </div>
 <div id="night"></div>
@@ -176,7 +188,8 @@ const azel2v=(az,el)=>[Math.cos(el)*Math.sin(az),Math.cos(el)*Math.cos(az),Math.
 const v2azel=v=>[wrap360(Math.atan2(v[0],v[1])*R2D),Math.asin(Math.max(-1,Math.min(1,v[2])))*R2D];
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const f1=x=>x.toFixed(1),lonTxt=l=>Math.abs(l).toFixed(1)+'°'+(l>=0?'E':'W');
-const jdNow=()=>Date.now()/86400000+2440587.5;
+let tOff=0,playing=false,sliding=false;const simNow=()=>Date.now()+tOff;
+const jdNow=()=>simNow()/86400000+2440587.5;
 function toast(t,ms=2400){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',ms)}
 
 /* ================= settings ================= */
@@ -262,9 +275,9 @@ const onScr=p=>p&&p[0]>-40&&p[0]<W+40&&p[1]>-40&&p[1]<H+40;
 function refract(v){const el=Math.asin(v[2])*R2D;if(el<-1.5)return v;const r=1/Math.tan((el+7.31/(el+4.4))*D2R)/60,ne=(el+r)*D2R,h=Math.hypot(v[0],v[1])||1,c=Math.cos(ne);return[v[0]/h*c,v[1]/h*c,Math.sin(ne)]}
 function line(pts){ctx.beginPath();let prev=null;for(const v of pts){const p=proj(v);if(p&&prev&&Math.abs(p[0]-prev[0])<W*1.5)ctx.lineTo(p[0],p[1]);else if(p)ctx.moveTo(p[0],p[1]);prev=p}ctx.stroke()}
 let placed=[];
-function reserveUI(){placed=[];for(const id of['top','bar','info','toast']){const e=$(id);if(!e||e.offsetParent===null&&getComputedStyle(e).position!=='fixed')continue;if(getComputedStyle(e).display==='none')continue;const r=e.getBoundingClientRect();if(r.width)placed.push([r.left-2,r.top-2,r.right+2,r.bottom+2])}
+function reserveUI(){placed=[];for(const id of['top','bar','info','toast','tp']){const e=$(id);if(!e||e.offsetParent===null&&getComputedStyle(e).position!=='fixed')continue;if(getComputedStyle(e).display==='none')continue;const r=e.getBoundingClientRect();if(r.width)placed.push([r.left-2,r.top-2,r.right+2,r.bottom+2])}
   placed.push([0,0,W,env.top+64]);
-  const b=$('bar').getBoundingClientRect();document.documentElement.style.setProperty('--infoB',(innerHeight-b.top+8)+'px')}
+  const b=$('bar').getBoundingClientRect();const ib=innerHeight-b.top+8,tp=$('tp');document.documentElement.style.setProperty('--infoB',ib+'px');document.documentElement.style.setProperty('--infoB2',(tp.style.display==='block'?ib+tp.offsetHeight+8:ib)+'px')}
 function txt(t,x,y,col,size=12,align='left',avoid=false){ctx.font=`600 ${size}px -apple-system,"Hiragino Sans",sans-serif`;
   const w=ctx.measureText(t).width,x0=align==='center'?x-w/2:x,box=[x0-2,y-size,x0+w+2,y+4];
   if(avoid&&placed.some(p=>box[0]<p[2]&&box[2]>p[0]&&box[1]<p[3]&&box[3]>p[1]))return false;placed.push(box);ctx.textAlign=align;ctx.lineWidth=3;ctx.strokeStyle='rgba(0,0,0,.7)';ctx.strokeText(t,x,y);ctx.fillStyle=col;ctx.fillText(t,x,y);return true}
@@ -322,9 +335,9 @@ function verdict(az,el){const m=maskAt(az);
   if(el<m)return{c:'ng',t:'障害物',d:`障害物(仰角${f1(m)}°)に遮られます`};
   if(el<m+S.margin)return{c:'warn',t:'要注意',d:`障害物・地平線との余裕が${f1(el-m)}°しかありません`};
   return{c:'ok',t:'指向可',d:`障害物・地平線より${f1(el-m)}°上`}}
-function satTick(force){const now=performance.now();if(!force&&now-lastSat<1000)return;lastSat=now;
+function satTick(force){const now=performance.now();if(!force&&now-lastSat<(playing||sliding?120:1000))return;lastSat=now;
   if(!sats.length||pos.lat==null){satPos=[];renderList();return}
-  const d=new Date(),gm=satellite.gstime(d),st=site(),out=[];
+  const d=new Date(simNow()),gm=satellite.gstime(d),st=site(),out=[];
   for(const s of sats){if(S.qGeo&&!s.geo&&s.id!==S.target)continue;
     const pv=satellite.propagate(s.rec,d);if(!pv||!pv.position)continue;
     const sl=wrap180(satellite.eciToGeodetic(pv.position,gm).longitude*R2D);
@@ -357,6 +370,7 @@ $('mineL').onclick=e=>{const k=e.target.dataset&&e.target.dataset.k;if(!k)return
 /* ================= draw ================= */
 let hits=[],sel=null,infoT=0,frameN=0,uiN=0;
 function frame(){requestAnimationFrame(frame);
+  const tn=performance.now();if(playing){tOff+=(tn-(frame.lt||tn))*600;tpUpd()}frame.lt=tn;
   ctx.clearRect(0,0,W,H);updView();FOC=focal();hits=[];if(!(frameN++%15))reserveUI();else placed=placed.slice(0,uiN);
   if(pos.lat==null){txt('位置情報を待っています…',W/2,H/2,'#fff',15,'center');return}
   const lst=lstRad(),dec=decUsed(),star=S.mode==='star';
@@ -415,7 +429,7 @@ function compass(dec){
   const rel=wrap180(-hd),dir=Math.abs(rel)<1?'正面':(rel>0?'右':'左')+Math.abs(rel).toFixed(0)+'°';
   let extra='';if(S.mode==='star'&&sky.ok){const c=nearestCon();if(c)extra=' | '+c}
   const st=S.cDrag?' | 手動':ori.a==null?' | センサー待ち':ori.abs?'':' | 方位が相対値';
-  $('hudt').textContent=`${zoom!==1?'×'+zoom.toFixed(1)+' | ':''}方位${hd.toFixed(1)}° 仰角${fe.toFixed(1)}° | 真北は${dir} | 偏角${dec>=0?'東':'西'}${Math.abs(dec).toFixed(1)}°${extra}${st}`}
+  $('hudt').textContent=`${Math.abs(tOff)>30000?fmtT(simNow())+' | ':''}${zoom!==1?'×'+zoom.toFixed(1)+' | ':''}方位${hd.toFixed(1)}° 仰角${fe.toFixed(1)}° | 真北は${dir} | 偏角${dec>=0?'東':'西'}${Math.abs(dec).toFixed(1)}°${extra}${st}`}
 function nearestCon(){const lst=lstRad();let best=null,bd=0.97;for(const L of sky.lines)for(const l of L.ls)for(const[ra,de]of l){const d=dot(eq2enu(ra,de,lst),view.F);if(d>bd){bd=d;best=L.id}}return best?conName(best):''}
 const env={top:0};{const d=document.createElement('div');d.style.cssText='position:fixed;top:env(safe-area-inset-top);visibility:hidden';document.body.appendChild(d);const m=()=>env.top=d.getBoundingClientRect().top;addEventListener('resize',m);setTimeout(m,50)}
 
@@ -461,6 +475,21 @@ $('bCal').onclick=()=>{if(manual())return toast('センサー使用時のみ使�
 function openSheet(){$('sheet').classList.add('on');$('sheetT').textContent=S.mode==='sat'?'衛星指向の設定':'星座観察の設定';renderList();renderMask();renderMine()}
 function closeSheet(){$('sheet').classList.remove('on')}
 $('bSet').onclick=openSheet;$('bList').onclick=openSheet;$('bClose').onclick=closeSheet;
+
+/* ================= time ================= */
+const pad=n=>String(n).padStart(2,'0');
+function fmtT(ms){const d=new Date(ms);return `${d.getMonth()+1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`}
+function tpUpd(){const m=Math.round(tOff/60000),day=Math.round(m/1440),rem=m-day*1440;
+  $('tpT').textContent=new Date(simNow()).toLocaleString('ja-JP',{month:'numeric',day:'numeric',weekday:'short',hour:'2-digit',minute:'2-digit'});
+  const a=Math.abs(m);$('tpD').textContent=m===0?'現在':`${m>0?'+':'−'}${a>=1440?Math.floor(a/1440)+'日':''}${Math.floor(a%1440/60)}時間${a%60}分`;
+  if(!sliding)$('tpS').value=Math.max(-720,Math.min(720,rem));satTick(true)}
+function shiftDay(n){tOff=Math.round(tOff/60000)*60000+n*86400000;tpUpd()}
+$('tpS').addEventListener('input',e=>{sliding=true;const day=Math.round(Math.round(tOff/60000)/1440);tOff=(day*1440+parseInt(e.target.value,10))*60000;tpUpd()});
+$('tpS').addEventListener('change',()=>{sliding=false});
+$('tpM1').onclick=()=>shiftDay(-1);$('tpP1').onclick=()=>shiftDay(1);
+$('tpNow').onclick=()=>{tOff=0;playing=false;$('tpPlay').classList.remove('on');$('tpPlay').textContent='▶ 早送り';tpUpd()};
+$('tpPlay').onclick=()=>{playing=!playing;$('tpPlay').classList.toggle('on',playing);$('tpPlay').textContent=playing?'■ 停止':'▶ 早送り';frame.lt=0};
+$('bTime').onclick=()=>{const t=$('tp'),on=t.style.display!=='block';t.style.display=on?'block':'none';$('bTime').classList.toggle('on',on);tpUpd();reserveUI()};
 
 /* ================= mode & camera ================= */
 let stream=null;const camOn=()=>!!stream;
