@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#05080f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>静止衛星AR</title>
+<style>
+:root{--bg:#05080f;--ink:#e8eef8;--dim:#8a98b0;--geo:#38e1ff;--sat:#ffd24a;--north:#ff5468;--mag:#5aa0ff;--panel:rgba(10,16,28,.94)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,"Hiragino Sans","Noto Sans JP",system-ui,sans-serif;overflow:hidden;touch-action:none}
+#cam,#cv{position:fixed;inset:0;width:100%;height:100%}
+#cam{object-fit:cover;background:#000}
+#cv{touch-action:none}
+button,select,input{font:inherit;color:inherit}
+.btn{min-height:44px;padding:0 16px;border-radius:22px;border:1px solid rgba(255,255,255,.22);background:rgba(10,16,28,.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.btn.pri{background:var(--geo);color:#001018;border:0;font-weight:700}
+#hud{position:fixed;left:0;right:0;top:calc(env(safe-area-inset-top) + 64px);display:flex;justify-content:center;pointer-events:none}
+#hud div{background:rgba(5,8,15,.6);padding:4px 12px;border-radius:14px;font-size:13px;font-variant-numeric:tabular-nums;text-align:center}
+#bar{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 14px);display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:0 10px}
+#card{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 70px);background:var(--panel);border-radius:16px;padding:12px 14px;display:none;font-size:14px}
+#card b{font-size:16px}
+#card .x{position:absolute;right:6px;top:4px;border:0;background:none;font-size:22px;width:40px;height:40px}
+#toast{position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);background:var(--panel);padding:10px 16px;border-radius:12px;display:none;max-width:86vw;text-align:center}
+#start{position:fixed;inset:0;background:radial-gradient(circle at 50% 30%,#13233f,#05080f 70%);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;gap:14px}
+#start h1{font-size:30px;margin:0;line-height:1.1}
+#start p{color:var(--dim);margin:0;max-width:30em}
+#sheet{position:fixed;left:0;right:0;bottom:0;max-height:82vh;overflow-y:auto;background:var(--panel);border-radius:18px 18px 0 0;padding:8px 16px calc(env(safe-area-inset-bottom) + 20px);transform:translateY(105%);transition:transform .25s;touch-action:pan-y}
+#sheet.on{transform:none}
+#sheet h2{font-size:16px;margin:18px 0 8px;color:var(--geo)}
+#sheet .top{display:flex;justify-content:space-between;align-items:center;position:sticky;top:-8px;background:var(--panel);padding:8px 0;z-index:1}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:40px}
+.row label{flex:1}
+.row input[type=number],.row input[type=text]{width:9em;padding:8px;border-radius:8px;border:1px solid #2a3850;background:#0b1322;font-size:16px}
+.row input[type=range]{flex:1;max-width:55%}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--geo)}
+textarea{width:100%;height:110px;font:12px/1.4 ui-monospace,Menlo,monospace;background:#0b1322;color:var(--ink);border:1px solid #2a3850;border-radius:8px;padding:8px}
+.small{font-size:12px;color:var(--dim)}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+a{color:var(--geo)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="cv"></canvas>
+<div id="hud"><div id="hudt">—</div></div>
+<div id="card"><button class="x" id="cardx" aria-label="閉じる">×</button><div id="cardb"></div></div>
+<div id="toast"></div>
+<div id="bar">
+  <button class="btn" id="bCal">中央の天体で方位合わせ</button>
+  <button class="btn" id="bSet">設定・TLE</button>
+</div>
+
+<div id="sheet">
+  <div class="top"><b>設定</b><button class="btn" id="bClose">閉じる</button></div>
+
+  <h2>衛星データ(TLE)</h2>
+  <div class="btns">
+    <button class="btn pri" id="bFetch">CelesTrakから静止衛星を取得</button>
+    <label class="btn" style="display:inline-flex;align-items:center">ファイルを選ぶ<input type="file" id="fTle" accept=".txt,.tle,text/plain" hidden></label>
+  </div>
+  <textarea id="tTle" placeholder="ここにTLEを貼り付け(名前行+1行目+2行目、または2行だけでもOK)"></textarea>
+  <div class="btns"><button class="btn" id="bLoad">貼り付けたTLEを読み込む</button><button class="btn" id="bClr">消去</button></div>
+  <div class="small" id="tleStat">未読み込み</div>
+  <div class="small">取得できない場合は <a href="https://celestrak.org/NORAD/elements/gp.php?GROUP=geo&amp;FORMAT=tle" target="_blank" rel="noopener">CelesTrakのGEO一覧</a> を開いて全文をコピーし、上に貼り付けてください。</div>
+
+  <h2>絞り込み</h2>
+  <div class="row"><label for="qName">名前に含む</label><input type="text" id="qName" placeholder="例: HIMAWARI"></div>
+  <div class="row"><label for="qGeo">静止軌道の衛星だけ</label><input type="checkbox" id="qGeo" checked></div>
+  <div class="row"><label for="qLon1">直下点の経度 から(東経+)</label><input type="number" id="qLon1" value="-180" step="1"></div>
+  <div class="row"><label for="qLon2">まで</label><input type="number" id="qLon2" value="180" step="1"></div>
+  <div class="row"><label for="qEl">最低仰角(°)</label><input type="number" id="qEl" value="0" step="1"></div>
+  <div class="row"><label for="qMag">星の明るさ上限 <span id="vMag"></span>等</label><input type="range" id="qMag" min="1" max="6" step="0.5" value="4.5"></div>
+
+  <h2>表示</h2>
+  <div class="row"><label for="sSat">衛星</label><input type="checkbox" id="sSat" checked></div>
+  <div class="row"><label for="sSatN">衛星の名前</label><input type="checkbox" id="sSatN" checked></div>
+  <div class="row"><label for="sArc">静止軌道ライン(スカイライン)</label><input type="checkbox" id="sArc" checked></div>
+  <div class="row"><label for="sStar">星</label><input type="checkbox" id="sStar" checked></div>
+  <div class="row"><label for="sLine">星座線</label><input type="checkbox" id="sLine" checked></div>
+  <div class="row"><label for="sCon">星座名</label><input type="checkbox" id="sCon" checked></div>
+  <div class="row"><label for="sSun">太陽・月</label><input type="checkbox" id="sSun" checked></div>
+  <div class="row"><label for="sGrid">方位・仰角グリッド</label><input type="checkbox" id="sGrid" checked></div>
+
+  <h2>補正</h2>
+  <div class="row"><label for="cFov">カメラ画角(長辺) <span id="vFov"></span>°</label><input type="range" id="cFov" min="35" max="100" step="1" value="66"></div>
+  <div class="row"><label for="cOff">方位の微調整 <span id="vOff"></span>°</label><input type="range" id="cOff" min="-30" max="30" step="0.5" value="0"></div>
+  <div class="row"><label for="cDecA">磁気偏角を自動計算</label><input type="checkbox" id="cDecA" checked></div>
+  <div class="row"><label for="cDec">手動偏角(東+ 西−)</label><input type="number" id="cDec" value="-8" step="0.1"></div>
+  <div class="row"><label for="cDrag">指で見回すモード(センサー不使用)</label><input type="checkbox" id="cDrag"></div>
+  <div class="row"><label for="cMan">位置を手入力する</label><input type="checkbox" id="cMan"></div>
+  <div class="row"><label for="cLat">緯度</label><input type="number" id="cLat" value="35.68" step="0.0001"></div>
+  <div class="row"><label for="cLon">経度</label><input type="number" id="cLon" value="139.77" step="0.0001"></div>
+  <p class="small">磁気偏角はIGRF-13(8次まで)からの近似値です。方位がずれるときは、太陽や明るい星を画面中央に入れて「中央の天体で方位合わせ」を押してください。</p>
+</div>
+
+<div id="start">
+  <h1>静止衛星AR</h1>
+  <p>カメラ越しに静止衛星・静止軌道ライン・星座を重ねて表示します。方位は真北基準です。</p>
+  <button class="btn pri" id="bStart" style="min-width:200px">開始する</button>
+  <p class="small">カメラ・位置情報・方位センサーの許可が必要です(HTTPSで開いてください)。iPhoneは開始後、一度スマホを水平に持つと方位が決まります。</p>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/satellite.js@4.1.4/dist/satellite.min.js"></script>
+<script>
+{
+const D2R=Math.PI/180,R2D=180/Math.PI,$=id=>document.getElementById(id);
+const cv=$('cv'),ctx=cv.getContext('2d'),video=$('cam');
+const CDN='https://cdn.jsdelivr.net/npm/d3-celestial@0.7.35/data/';
+const wrap180=a=>((a+540)%360)-180, wrap360=a=>((a%360)+360)%360;
+const norm=v=>{const l=Math.hypot(v[0],v[1],v[2])||1;return[v[0]/l,v[1]/l,v[2]/l]};
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const azel2v=(az,el)=>[Math.cos(el)*Math.sin(az),Math.cos(el)*Math.cos(az),Math.sin(el)];
+const v2azel=v=>[wrap360(Math.atan2(v[0],v[1])*R2D),Math.asin(Math.max(-1,Math.min(1,v[2])))*R2D];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const jdNow=()=>Date.now()/86400000+2440587.5;
+function toast(t,ms=2200){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',ms)}
+
+/* ---------- settings ---------- */
+const S={qName:'',qGeo:true,qLon1:-180,qLon2:180,qEl:0,qMag:4.5,sSat:true,sSatN:true,sArc:true,sStar:true,sLine:true,sCon:true,sSun:true,sGrid:true,cFov:66,cOff:0,cDecA:true,cDec:-8,cDrag:false,cMan:false,cLat:35.68,cLon:139.77};
+try{Object.assign(S,JSON.parse(localStorage.getItem('gsat.s')||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem('gsat.s',JSON.stringify(S))}catch(e){}};
+for(const k of Object.keys(S)){const el=$(k);if(!el)continue;
+  if(el.type==='checkbox')el.checked=!!S[k];else el.value=S[k];
+  el.addEventListener(el.type==='text'?'input':'change',()=>{S[k]=el.type==='checkbox'?el.checked:(el.type==='text'?el.value:parseFloat(el.value));if(Number.isNaN(S[k]))S[k]=0;save();labels();if(k==='cMan'||k==='cLat'||k==='cLon')updPos();});
+  if(el.type==='range')el.addEventListener('input',()=>{S[k]=parseFloat(el.value);labels()});}
+function labels(){$('vMag').textContent=S.qMag;$('vFov').textContent=S.cFov;$('vOff').textContent=(S.cOff>0?'+':'')+S.cOff}
+labels();
+
+/* ---------- geomagnetic declination (IGRF-13 2020, n<=8) ---------- */
+const IG=[[1,0,-29404.8,0,5.7,0],[1,1,-1450.9,4652.5,7.4,-25.9],[2,0,-2499.6,0,-11,0],[2,1,2982,-2991.6,-7,-30.2],[2,2,1677,-734.6,-2.1,-22.4],[3,0,1363.2,0,2.2,0],[3,1,-2381.2,-82.1,-5.9,6],[3,2,1236.2,241.9,3.1,-1.1],[3,3,525.7,-543.4,-12,.5],[4,0,903,0,-1.2,0],[4,1,809.5,281.9,-1.6,-.1],[4,2,86.3,-158.4,-5.9,6.5],[4,3,-309.4,199.7,5.2,3.6],[4,4,48,-349.7,-5.1,-5],[5,0,-234.3,0,-.3,0],[5,1,363.2,47.7,.5,0],[5,2,187.8,208.3,-.6,2.5],[5,3,-140.7,-121.2,.2,-.6],[5,4,-151.2,32.3,1.3,3],[5,5,13.5,98.9,.9,.3],[6,0,66,0,0,0],[6,1,65.5,-19.1,0,0],[6,2,72.9,25.1,0,0],[6,3,-121.5,52.8,0,0],[6,4,-36.2,-64.5,0,0],[6,5,13.5,8.9,0,0],[6,6,-64.7,68.1,0,0],[7,0,80.6,0,0,0],[7,1,-76.7,-51.5,0,0],[7,2,-8.2,-16.9,0,0],[7,3,56.5,2.2,0,0],[7,4,15.8,23.5,0,0],[7,5,6.4,-2.2,0,0],[7,6,-7.2,-27.2,0,0],[7,7,9.8,-1.8,0,0],[8,0,23.7,0,0,0],[8,1,9.7,8.4,0,0],[8,2,-17.6,-15.3,0,0],[8,3,-.5,12.8,0,0],[8,4,-21.1,-11.7,0,0],[8,5,15.3,14.9,0,0],[8,6,13.7,3.6,0,0],[8,7,-16.5,-6.9,0,0],[8,8,-.3,2.8,0,0]];
+function declination(latd,lond){
+  const N=8,A=6378.137,b=A*(1-1/298.257223563),la=latd*D2R,lo=lond*D2R;
+  const sl=Math.sin(la),cl=Math.cos(la),rho=Math.hypot(A*cl,b*sl),x=A*A*cl/rho,z=b*b*sl/rho,r=Math.hypot(x,z);
+  const th=Math.atan2(x,z),ct=Math.cos(th),st=Math.sin(th),dt=Math.min(10,new Date().getFullYear()+new Date().getMonth()/12-2020);
+  const P=[],dP=[];for(let n=0;n<=N;n++){P.push(Array(N+1).fill(0));dP.push(Array(N+1).fill(0))}
+  P[0][0]=1;
+  for(let n=1;n<=N;n++)for(let m=0;m<=n;m++){
+    if(n===m){if(n===1){P[1][1]=st;dP[1][1]=ct}else{const k=Math.sqrt((2*n-1)/(2*n));P[n][m]=k*st*P[n-1][m-1];dP[n][m]=k*(st*dP[n-1][m-1]+ct*P[n-1][m-1])}}
+    else{const k1=(2*n-1)/Math.sqrt(n*n-m*m),k2=Math.sqrt(((n-1)*(n-1)-m*m)/(n*n-m*m));
+      P[n][m]=k1*ct*P[n-1][m]-(n>=2?k2*P[n-2][m]:0);dP[n][m]=k1*(ct*dP[n-1][m]-st*P[n-1][m])-(n>=2?k2*dP[n-2][m]:0)}}
+  let Bt=0,Bp=0;
+  for(const[n,m,g0,h0,gd,hd]of IG){const g=g0+gd*dt,h=h0+hd*dt,ar=Math.pow(6371.2/r,n+2),cm=Math.cos(m*lo),sm=Math.sin(m*lo);
+    Bt+=-ar*(g*cm+h*sm)*dP[n][m];Bp+=ar*m*(g*sm-h*cm)*P[n][m]/(st||1e-9)}
+  return Math.atan2(Bp,-Bt)*R2D;
+}
+
+/* ---------- position ---------- */
+const pos={lat:null,lon:null,alt:0,acc:null,gps:null};
+function updPos(){
+  if(S.cMan){pos.lat=S.cLat;pos.lon=S.cLon;pos.alt=0;pos.acc=null}
+  else if(pos.gps){Object.assign(pos,pos.gps)}
+  if(pos.lat!=null){pos.dec=declination(pos.lat,pos.lon);buildArc();satTick(true)}
+}
+const decUsed=()=>S.cDecA&&pos.dec!=null?pos.dec:S.cDec;
+
+/* ---------- orientation ---------- */
+const ori={a:null,b:0,g:0,abs:false,ios:null,last:0,src:''};
+function onOri(e,absEvt){
+  if(e.alpha==null&&e.webkitCompassHeading==null)return;
+  if(typeof e.webkitCompassHeading==='number'&&e.webkitCompassHeading>=0){
+    ori.src='ios';
+    if(Math.abs(e.beta)<50&&Math.abs(e.gamma)<50){const s=wrap180((360-e.webkitCompassHeading)-e.alpha);ori.ios=ori.ios==null?s:wrap180(ori.ios+0.12*wrap180(s-ori.ios))}
+    if(ori.ios==null){ori.a=null;return}
+    ori.a=e.alpha+ori.ios;ori.abs=true;
+  }else{
+    if(!absEvt&&!e.absolute&&ori.src==='abs')return;
+    if(absEvt||e.absolute)ori.src='abs';
+    ori.a=e.alpha;ori.abs=!!(absEvt||e.absolute);
+  }
+  ori.b=e.beta||0;ori.g=e.gamma||0;ori.last=performance.now();
+}
+function oriMatrix(aD,bD,gD){const a=aD*D2R,b=bD*D2R,g=gD*D2R,cA=Math.cos(a),sA=Math.sin(a),cB=Math.cos(b),sB=Math.sin(b),cG=Math.cos(g),sG=Math.sin(g);
+  return[[cA*cG-sA*sB*sG,-cB*sA,cG*sA*sB+cA*sG],[cG*sA+cA*sB*sG,cA*cB,sA*sG-cA*cG*sB],[-cB*sG,sB,cB*cG]]}
+const view={R:[1,0,0],U:[0,0,1],F:[0,1,0],yaw:0,pitch:15};
+function updView(){
+  let R,U,F;
+  if(S.cDrag||ori.a==null){F=azel2v(view.yaw*D2R,view.pitch*D2R);R=norm([Math.cos(view.yaw*D2R),-Math.sin(view.yaw*D2R),0]);U=cross(R,F)}
+  else{
+    const M=oriMatrix(ori.a-decUsed()-S.cOff,ori.b,ori.g);
+    const c0=[M[0][0],M[1][0],M[2][0]],c1=[M[0][1],M[1][1],M[2][1]],c2=[M[0][2],M[1][2],M[2][2]];
+    const th=((screen.orientation&&screen.orientation.angle)??window.orientation??0)*D2R,c=Math.cos(th),s=Math.sin(th);
+    R=[c*c0[0]-s*c1[0],c*c0[1]-s*c1[1],c*c0[2]-s*c1[2]];U=[s*c0[0]+c*c1[0],s*c0[1]+c*c1[1],s*c0[2]+c*c1[2]];F=[-c2[0],-c2[1],-c2[2]];
+    const k=0.35;F=norm(F.map((x,i)=>view.F[i]+k*(x-view.F[i])));R=R.map((x,i)=>view.R[i]+k*(x-view.R[i]));
+    R=norm(R.map((x,i)=>x-F[i]*dot(R,F)));U=cross(R,F);
+  }
+  view.R=R;view.U=U;view.F=F;
+}
+
+/* ---------- canvas & projection ---------- */
+let W=0,H=0,DPR=1,FOC=500;
+function resize(){DPR=Math.min(2,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0)}
+addEventListener('resize',resize);resize();
+function focal(){const F=S.cFov*D2R;
+  if(video.videoWidth){const vw=video.videoWidth,vh=video.videoHeight,fv=(Math.max(vw,vh)/2)/Math.tan(F/2);return fv*Math.max(W/vw,H/vh)}
+  return(Math.max(W,H)/2)/Math.tan(F/2)}
+function proj(v){const z=dot(v,view.F);if(z<0.03)return null;const x=dot(v,view.R),y=dot(v,view.U);return[W/2+FOC*x/z,H/2-FOC*y/z]}
+const onScr=p=>p&&p[0]>-40&&p[0]<W+40&&p[1]>-40&&p[1]<H+40;
+function refract(v){const el=Math.asin(v[2])*R2D;if(el<-1.5)return v;const r=1/Math.tan((el+7.31/(el+4.4))*D2R)/60;const ne=(el+r)*D2R,h=Math.hypot(v[0],v[1])||1,c=Math.cos(ne);return[v[0]/h*c,v[1]/h*c,Math.sin(ne)]}
+function line(pts,close){ctx.beginPath();let pen=false,prev=null;
+  for(const v of pts){const p=proj(v);if(p&&prev&&Math.abs(p[0]-prev[0])<W*1.5){ctx.lineTo(p[0],p[1])}else if(p){ctx.moveTo(p[0],p[1])}prev=p}ctx.stroke()}
+
+/* ---------- sky math ---------- */
+function lstRad(){const jd=jdNow();return wrap360(280.46061837+360.98564736629*(jd-2451545)+pos.lon)*D2R}
+function eq2enu(ra,dec,lst){const H=lst-ra,cd=Math.cos(dec),sd=Math.sin(dec),la=pos.lat*D2R;return[-cd*Math.sin(H),Math.cos(la)*sd-Math.sin(la)*cd*Math.cos(H),Math.sin(la)*sd+Math.cos(la)*cd*Math.cos(H)]}
+const PY=(new Date().getFullYear()+new Date().getMonth()/12)-2000;
+function precess(raD,decD){const a=raD*D2R,d=decD*D2R;return[(raD+(0.0128125+0.0055667*Math.sin(a)*Math.tan(Math.max(-1.55,Math.min(1.55,d))))*PY)*D2R,(decD+0.0055667*Math.cos(a)*PY)*D2R]}
+function sunRD(){const d=jdNow()-2451545,g=(357.529+0.98560028*d)*D2R,q=357.529,L=(280.459+0.98564736*d+1.915*Math.sin(g)+0.02*Math.sin(2*g))*D2R,e=(23.439-3.6e-7*d)*D2R;return[Math.atan2(Math.cos(e)*Math.sin(L),Math.cos(L)),Math.asin(Math.sin(e)*Math.sin(L))]}
+function moonRD(){const d=jdNow()-2451545,r=x=>x*D2R,L=218.316+13.176396*d,M=r(134.963+13.064993*d),F=r(93.272+13.22935*d),Dm=r(297.85+12.190749*d),Ms=r(357.529+0.98560028*d);
+  const lam=r(L+6.289*Math.sin(M)+1.274*Math.sin(2*Dm-M)+0.658*Math.sin(2*Dm)+0.214*Math.sin(2*M)-0.186*Math.sin(Ms)-0.114*Math.sin(2*F)),bet=r(5.128*Math.sin(F)),e=r(23.439);
+  return[Math.atan2(Math.sin(lam)*Math.cos(e)-Math.tan(bet)*Math.sin(e),Math.cos(lam)),Math.asin(Math.sin(bet)*Math.cos(e)+Math.cos(bet)*Math.sin(e)*Math.sin(lam))]}
+
+/* ---------- star data ---------- */
+const NAMES={32349:'シリウス',30438:'カノープス',69673:'アークトゥルス',91262:'ベガ',24608:'カペラ',24436:'リゲル',37279:'プロキオン',27989:'ベテルギウス',97649:'アルタイル',21421:'アルデバラン',80763:'アンタレス',65474:'スピカ',37826:'ポルックス',113368:'フォーマルハウト',102098:'デネブ',49669:'レグルス',11767:'北極星',36850:'カストル'};
+const sky={stars:[],lines:[],cons:[],ok:false};
+async function loadSky(){
+  try{
+    const [st,ln,cn]=await Promise.all(['stars.6.json','constellations.lines.json','constellations.json'].map(f=>fetch(CDN+f).then(r=>{if(!r.ok)throw 0;return r.json()})));
+    sky.stars=st.features.map(f=>{const c=f.geometry.coordinates,[ra,de]=precess(wrap360(c[0]),c[1]);return{ra,de,m:f.properties.mag,bv:f.properties.bv,id:f.id,n:NAMES[f.id]}}).filter(s=>s.m<=6).sort((a,b)=>a.m-b.m);
+    sky.lines=ln.features.map(f=>f.geometry.coordinates.map(l=>l.map(c=>precess(wrap360(c[0]),c[1]))));
+    sky.cons=cn.features.map(f=>{const c=f.geometry.coordinates,[ra,de]=precess(wrap360(c[0]),c[1]);return{ra,de,n:f.properties.ja||f.properties.name}});
+    sky.ok=true;
+  }catch(e){toast('星のデータを読み込めませんでした(通信を確認してください)',3500)}
+}
+function starColor(bv){bv=+bv||0.6;if(bv<0)return'#bcd2ff';if(bv<0.4)return'#e6eeff';if(bv<0.8)return'#fff6e0';if(bv<1.3)return'#ffdca8';return'#ffbe8a'}
+
+/* ---------- TLE & satellites ---------- */
+let sats=[];const tleBox=$('tTle');
+function parseTLE(txt){
+  const L=txt.split(/\r?\n/).map(s=>s.trimEnd()).filter(s=>s.trim());const out=[];
+  for(let i=0;i<L.length;i++){
+    if(L[i].startsWith('1 ')&&L[i+1]&&L[i+1].startsWith('2 ')){
+      const nm=(i>0&&!L[i-1].startsWith('1 ')&&!L[i-1].startsWith('2 '))?L[i-1].replace(/^0 /,'').trim():'NORAD '+L[i].slice(2,7).trim();
+      try{const rec=satellite.twoline2satrec(L[i].trim(),L[i+1].trim());if(!rec.error){const rpd=rec.no*1440/(2*Math.PI);out.push({name:nm,id:L[i].slice(2,7).trim(),rec,geo:rpd>0.9&&rpd<1.1&&rec.ecco<0.1})}}catch(e){}
+      i++;
+    }}
+  return out;
+}
+function setTLE(txt,src){
+  if(typeof satellite==='undefined'){toast('軌道計算ライブラリを読み込めませんでした');return}
+  const s=parseTLE(txt);if(!s.length){toast('TLEが見つかりませんでした');return}
+  sats=s;try{localStorage.setItem('gsat.tle',txt)}catch(e){}
+  const g=s.filter(x=>x.geo).length;$('tleStat').textContent=`${s.length}機を読み込み(静止軌道 ${g}機)・${src}`;toast(`${s.length}機の衛星を読み込みました`);satTick(true)
+}
+$('bLoad').onclick=()=>setTLE(tleBox.value,'貼り付け');
+$('bClr').onclick=()=>{tleBox.value='';sats=[];try{localStorage.removeItem('gsat.tle')}catch(e){};$('tleStat').textContent='未読み込み'};
+$('fTle').onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{tleBox.value=t.slice(0,4000);setTLE(t,f.name)})};
+$('bFetch').onclick=async()=>{$('bFetch').disabled=true;toast('取得中…',8000);
+  try{const r=await fetch('https://celestrak.org/NORAD/elements/gp.php?GROUP=geo&FORMAT=tle');if(!r.ok)throw 0;const t=await r.text();tleBox.value=t.slice(0,4000);setTLE(t,'CelesTrak '+new Date().toLocaleDateString('ja-JP'))}
+  catch(e){toast('取得できませんでした。リンク先からコピーして貼り付けてください',4000)}
+  $('bFetch').disabled=false};
+let satPos=[],lastSat=0;
+function satTick(force){
+  const now=performance.now();if(!force&&now-lastSat<1000)return;lastSat=now;
+  if(!sats.length||pos.lat==null||typeof satellite==='undefined'){satPos=[];return}
+  const d=new Date(),gm=satellite.gstime(d),obs={latitude:pos.lat*D2R,longitude:pos.lon*D2R,height:(pos.alt||0)/1000},q=S.qName.trim().toUpperCase();
+  const out=[];
+  for(const s of sats){
+    if(S.qGeo&&!s.geo)continue;if(q&&!s.name.toUpperCase().includes(q)&&s.id!==q)continue;
+    const pv=satellite.propagate(s.rec,d);if(!pv||!pv.position)continue;
+    const gd=satellite.eciToGeodetic(pv.position,gm),sl=wrap180(gd.longitude*R2D);
+    const a=S.qLon1,b=S.qLon2;if(a<=b?(sl<a||sl>b):(sl<a&&sl>b))continue;
+    const la=satellite.ecfToLookAngles(obs,satellite.eciToEcf(pv.position,gm)),el=la.elevation*R2D;
+    if(el<S.qEl)continue;
+    out.push({s,v:refract(azel2v(la.azimuth,la.elevation)),az:la.azimuth*R2D,el,sl,rng:la.rangeSat,age:jdNow()-s.rec.jdsatepoch});
+  }
+  satPos=out;
+}
+
+/* ---------- geostationary arc ---------- */
+let arc=[];
+function buildArc(){
+  const a=6378.137,e2=0.00669438,la=pos.lat*D2R,lo=pos.lon*D2R,h=(pos.alt||0)/1000,sn=Math.sin(la),N=a/Math.sqrt(1-e2*sn*sn);
+  const ox=(N+h)*Math.cos(la)*Math.cos(lo),oy=(N+h)*Math.cos(la)*Math.sin(lo),oz=(N*(1-e2)+h)*sn;arc=[];
+  for(let L=-180;L<=180;L+=0.5){const dx=42164*Math.cos(L*D2R)-ox,dy=42164*Math.sin(L*D2R)-oy,dz=-oz;
+    const v=norm([-Math.sin(lo)*dx+Math.cos(lo)*dy,-sn*Math.cos(lo)*dx-sn*Math.sin(lo)*dy+Math.cos(la)*dz,Math.cos(la)*Math.cos(lo)*dx+Math.cos(la)*Math.sin(lo)*dy+sn*dz]);
+    arc.push({L,v:refract(v)})}
+}
+
+/* ---------- draw ---------- */
+let hits=[],sel=null;
+function txt(t,x,y,col,size=12,align='left'){ctx.font=`600 ${size}px -apple-system,"Hiragino Sans",sans-serif`;ctx.textAlign=align;ctx.lineWidth=3;ctx.strokeStyle='rgba(0,0,0,.65)';ctx.strokeText(t,x,y);ctx.fillStyle=col;ctx.fillText(t,x,y)}
+function frame(){
+  requestAnimationFrame(frame);
+  ctx.clearRect(0,0,W,H);
+  if(!video.srcObject){ctx.fillStyle='#05080f';ctx.fillRect(0,0,W,H)}
+  updView();FOC=focal();hits=[];
+  if(pos.lat==null){txt('位置情報を待っています…',W/2,H/2,'#fff',15,'center');return}
+  const lst=lstRad(),dec=decUsed();satTick(false);
+  // grid & horizon
+  if(S.sGrid){
+    ctx.strokeStyle='rgba(255,255,255,.16)';ctx.lineWidth=1;
+    for(const e of[30,60]){const p=[];for(let a=0;a<=360;a+=3)p.push(azel2v(a*D2R,e*D2R));line(p)}
+    for(let a=0;a<360;a+=30){const p=[];for(let e=0;e<=88;e+=4)p.push(azel2v(a*D2R,e*D2R));line(p)}
+    ctx.strokeStyle='rgba(120,255,170,.55)';ctx.lineWidth=1.5;{const p=[];for(let a=0;a<=360;a+=2)p.push(azel2v(a*D2R,0));line(p)}
+    const dn=['北','北東','東','南東','南','南西','西','北西'];
+    for(let i=0;i<8;i++){const p=proj(azel2v(i*45*D2R,0));if(onScr(p))txt(i?dn[i]:'真北',p[0],p[1]-6,i?'#9fffc4':'#ff5468',i?13:15,'center')}
+    for(const e of[30,60]){const p=proj(azel2v(Math.atan2(view.F[0],view.F[1]),e*D2R));if(onScr(p))txt(e+'°',p[0]+4,p[1]-3,'rgba(255,255,255,.6)',11)}
+    const pm=proj(azel2v(dec*D2R,0));if(onScr(pm)){txt('磁北',pm[0],pm[1]+16,'#5aa0ff',12,'center');ctx.fillStyle='#5aa0ff';ctx.fillRect(pm[0]-1,pm[1]-8,2,16)}
+  }
+  // stars
+  if(sky.ok&&(S.sStar||S.sLine||S.sCon)){
+    if(S.sLine){ctx.strokeStyle='rgba(140,180,255,.45)';ctx.lineWidth=1;for(const c of sky.lines)for(const l of c)line(l.map(([ra,de])=>refract(eq2enu(ra,de,lst))))}
+    if(S.sStar)for(const s of sky.stars){if(s.m>S.qMag)break;const v=refract(eq2enu(s.ra,s.de,lst));if(v[2]<-0.02)continue;const p=proj(v);if(!onScr(p))continue;
+      const r=Math.max(0.7,3.4-0.55*s.m);ctx.fillStyle=starColor(s.bv);ctx.beginPath();ctx.arc(p[0],p[1],r,0,7);ctx.fill();
+      if(s.n){txt(s.n,p[0]+r+3,p[1]+4,'#fff3c4',12);}if(s.m<2.2)hits.push({p,k:'star',o:s,v})}
+    if(S.sCon)for(const c of sky.cons){const v=eq2enu(c.ra,c.de,lst);if(v[2]<0)continue;const p=proj(v);if(onScr(p))txt(c.n,p[0],p[1],'rgba(160,190,255,.85)',12,'center')}
+  }
+  // GEO arc
+  if(S.sArc&&arc.length){
+    ctx.strokeStyle='rgba(56,225,255,.85)';ctx.lineWidth=2;ctx.setLineDash([8,5]);line(arc.filter(a=>a.v[2]>-0.1).map(a=>a.v));ctx.setLineDash([]);
+    for(const a of arc){if(a.L%10||a.v[2]<-0.05)continue;const p=proj(a.v);if(!onScr(p))continue;ctx.fillStyle='#38e1ff';ctx.fillRect(p[0]-1,p[1]-5,2,10);
+      txt(Math.abs(a.L)+'°'+(a.L>0?'E':a.L<0?'W':''),p[0],p[1]+18,'#9ff0ff',11,'center')}
+  }
+  // sun & moon
+  if(S.sSun){for(const[nm,rd,col,rad]of[['太陽',sunRD(),'#ffcc33',9],['月',moonRD(),'#e9ecf2',8]]){
+    let v=eq2enu(rd[0],rd[1],lst);if(nm==='月'){const e=Math.asin(v[2])-0.95*D2R*Math.cos(Math.asin(v[2]));v=norm([v[0],v[1],0]).map((x,i)=>i<2?x*Math.cos(e):Math.sin(e))}
+    v=refract(v);const p=proj(v);if(!onScr(p))continue;ctx.fillStyle=col;ctx.beginPath();ctx.arc(p[0],p[1],rad,0,7);ctx.fill();txt(nm,p[0]+rad+4,p[1]+4,col,13);hits.push({p,k:'body',o:{n:nm},v})}}
+  // satellites
+  if(S.sSat){let shown=0;const many=satPos.length>60;
+    for(const o of satPos){const p=proj(o.v);if(!onScr(p))continue;shown++;const c=o.s.geo?'#38e1ff':'#ffd24a',isSel=sel&&sel.o===o.s;
+      ctx.save();ctx.translate(p[0],p[1]);ctx.rotate(Math.PI/4);ctx.strokeStyle=c;ctx.lineWidth=isSel?3:1.6;ctx.strokeRect(-4,-4,8,8);ctx.restore();
+      if(S.sSatN&&(isSel||!many||Math.hypot(p[0]-W/2,p[1]-H/2)<Math.min(W,H)*0.28))txt(o.s.name,p[0]+8,p[1]-6,isSel?'#fff':c,11);
+      hits.push({p,k:'sat',o:o.s,d:o,v:o.v})}
+    if(!sats.length)txt('「設定・TLE」から衛星データを読み込んでください',W/2,H-120,'#ffd24a',13,'center')}
+  // crosshair
+  ctx.strokeStyle='rgba(255,255,255,.75)';ctx.lineWidth=1.2;ctx.beginPath();ctx.arc(W/2,H/2,14,0,7);ctx.moveTo(W/2-26,H/2);ctx.lineTo(W/2-16,H/2);ctx.moveTo(W/2+16,H/2);ctx.lineTo(W/2+26,H/2);ctx.stroke();
+  compass(dec);
+  if(sel)updCard();
+}
+function compass(dec){
+  const[fa,fe]=v2azel(view.F),hd=Math.abs(fe)<72?fa:v2azel(view.U)[0];
+  const top=8+env.top,w=Math.min(W-24,520),x0=(W-w)/2,span=90,px=w/span;
+  ctx.fillStyle='rgba(5,8,15,.62)';ctx.beginPath();ctx.roundRect?ctx.roundRect(x0,top,w,44,12):ctx.rect(x0,top,w,44);ctx.fill();
+  ctx.save();ctx.beginPath();ctx.rect(x0,top,w,44);ctx.clip();
+  for(let a=Math.floor((hd-span/2)/5)*5;a<=hd+span/2;a+=5){const x=W/2+wrap180(a-hd)*px,A=wrap360(a);ctx.fillStyle='rgba(255,255,255,.6)';ctx.fillRect(x,top+(A%15?32:26),1,A%15?8:14);
+    if(A%45===0){const lb={0:'N',45:'NE',90:'E',135:'SE',180:'S',225:'SW',270:'W',315:'NW'}[A];txt(lb,x,top+20,A===0?'#ff5468':'#fff',13,'center')}else if(A%15===0)txt(String(A),x,top+20,'rgba(255,255,255,.7)',10,'center')}
+  const mx=W/2+wrap180(dec-hd)*px;ctx.fillStyle='#5aa0ff';ctx.beginPath();ctx.moveTo(mx,top+44);ctx.lineTo(mx-5,top+36);ctx.lineTo(mx+5,top+36);ctx.fill();
+  ctx.restore();ctx.fillStyle='#fff';ctx.beginPath();ctx.moveTo(W/2,top+46);ctx.lineTo(W/2-6,top+54);ctx.lineTo(W/2+6,top+54);ctx.fill();
+  const rel=wrap180(-hd),dir=Math.abs(rel)<1?'正面':(rel>0?'右へ ':'左へ ')+Math.abs(rel).toFixed(0)+'°';
+  const st=S.cDrag?'手動':ori.a==null?'センサー待ち':ori.abs?'':'方位が相対値(不正確)';
+  $('hudt').textContent=`真北方位 ${hd.toFixed(1)}° 仰角 ${fe.toFixed(1)}° | 真北は${dir} | 偏角 ${dec>=0?'東':'西'}${Math.abs(dec).toFixed(1)}° | ${pos.lat.toFixed(4)}, ${pos.lon.toFixed(4)}${pos.acc?' ±'+Math.round(pos.acc)+'m':''}${st?' | '+st:''}`;
+}
+const env={top:0};{const d=document.createElement('div');d.style.cssText='position:fixed;top:env(safe-area-inset-top);visibility:hidden';document.body.appendChild(d);const m=()=>env.top=d.getBoundingClientRect().top;addEventListener('resize',m);setTimeout(m,50)}
+
+/* ---------- selection card ---------- */
+function updCard(){const b=$('cardb');
+  if(sel.k==='sat'){const o=satPos.find(x=>x.s===sel.o);if(!o){b.innerHTML=`<b>${esc(sel.o.name)}</b><br>現在は条件外か地平線の下です`;return}
+    b.innerHTML=`<b>${esc(o.s.name)}</b> <span class="small">NORAD ${esc(o.s.id)}</span><br>方位 ${o.az.toFixed(1)}°(真北基準) 仰角 ${o.el.toFixed(1)}°<br>直下点経度 ${Math.abs(o.sl).toFixed(2)}°${o.sl>=0?'E':'W'} 距離 ${Math.round(o.rng).toLocaleString()} km<br><span class="small">TLE元期から${o.age.toFixed(1)}日${o.age>30?'(古いので更新推奨)':''}</span>`}
+  else{const[az,el]=v2azel(sel.v);b.innerHTML=`<b>${esc(sel.o.n||'恒星')}</b>${sel.o.m!=null?` <span class="small">${sel.o.m.toFixed(1)}等</span>`:''}<br>方位 ${az.toFixed(1)}° 仰角 ${el.toFixed(1)}°`}}
+$('cardx').onclick=()=>{sel=null;$('card').style.display='none'};
+
+/* ---------- input ---------- */
+let pd=null;
+cv.addEventListener('pointerdown',e=>{pd={x:e.clientX,y:e.clientY,yaw:view.yaw,pitch:view.pitch,moved:false}});
+cv.addEventListener('pointermove',e=>{if(!pd)return;const dx=e.clientX-pd.x,dy=e.clientY-pd.y;if(Math.hypot(dx,dy)>8)pd.moved=true;
+  if(pd.moved&&(S.cDrag||ori.a==null)){view.yaw=wrap360(pd.yaw-dx/FOC*R2D);view.pitch=Math.max(-89,Math.min(89,pd.pitch+dy/FOC*R2D))}});
+cv.addEventListener('pointerup',e=>{if(pd&&!pd.moved){let best=null,bd=32;for(const h of hits){const d=Math.hypot(h.p[0]-e.clientX,h.p[1]-e.clientY);if(d<bd){bd=d;best=h}}
+  if(best){sel=best;$('card').style.display='block';updCard()}}pd=null});
+$('bSet').onclick=()=>$('sheet').classList.add('on');$('bClose').onclick=()=>{$('sheet').classList.remove('on');satTick(true)};
+$('bCal').onclick=()=>{
+  if(S.cDrag||ori.a==null){toast('センサー使用時のみ使えます');return}
+  let best=null,ba=12*D2R;for(const h of hits){if(h.k==='sat')continue;const a=Math.acos(Math.min(1,dot(h.v,view.F)));if(a<ba){ba=a;best=h}}
+  if(!best){toast('画面中央の近くに太陽・月・明るい星を入れてください');return}
+  const[ta]=v2azel(best.v),[ca]=v2azel(view.F),d=wrap180(ta-ca);S.cOff=Math.round((S.cOff+d)*10)/10;S.cOff=Math.max(-30,Math.min(30,S.cOff));$('cOff').value=S.cOff;save();labels();
+  toast(`${best.o.n||'明るい星'}で補正しました(${d>0?'+':''}${d.toFixed(1)}°)`)};
+
+/* ---------- start ---------- */
+$('bStart').onclick=async()=>{
+  try{if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission)await DeviceOrientationEvent.requestPermission()}catch(e){}
+  if('ondeviceorientationabsolute'in window)addEventListener('deviceorientationabsolute',e=>onOri(e,true));
+  addEventListener('deviceorientation',e=>onOri(e,false));
+  $('start').style.display='none';
+  try{const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});video.srcObject=st;await video.play().catch(()=>{})}
+  catch(e){toast('カメラが使えないため、空の背景で表示します',3000)}
+  if(navigator.geolocation)navigator.geolocation.watchPosition(p=>{pos.gps={lat:p.coords.latitude,lon:p.coords.longitude,alt:p.coords.altitude||0,acc:p.coords.accuracy};if(!S.cMan)updPos()},
+    ()=>{toast('位置情報が使えません。設定で位置を手入力してください',4000);if(pos.lat==null){S.cMan=true;$('cMan').checked=true;updPos()}},{enableHighAccuracy:true,maximumAge:5000,timeout:20000});
+  setTimeout(()=>{if(ori.a==null&&!S.cDrag)toast(ori.src==='ios'?'スマホを一度水平にして方位を決めてください':'方位センサーが見つかりません。指で見回すモードを使えます',4000)},2500);
+  if(S.cMan)updPos();
+};
+try{const t=localStorage.getItem('gsat.tle');if(t){tleBox.value=t.slice(0,4000);addEventListener('load',()=>setTLE(t,'前回のデータ'))}}catch(e){}
+loadSky();requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
